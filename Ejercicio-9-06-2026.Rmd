@@ -1,0 +1,179 @@
+---
+title: "Ejercicio 09/06/2026"
+output: html_document
+date: "2026-06-09"
+---
+```{r}
+library(rio)
+data = import("dataForCat.xlsx")
+```
+
+```{r}
+library(tidyverse)
+data_d <- data %>%
+  mutate(tasaKeiko = if_else(tasaKeiko > 1, 1, 0))
+```
+
+```{r}
+count(data_d, tasaKeiko)
+```
+
+```{r}
+h1b=formula(tasaKeiko~riqueza_norm)
+h1c=formula(tasaKeiko~tasa20_19)
+h1d=formula(tasaKeiko~tasa20_19+riqueza_norm)
+```
+
+```{r}
+model1=glm(h1b, data=data_d, family = binomial)
+
+summary(model1)
+```
+
+```{r}
+exp(coef(model1)["riqueza_norm"])
+```
+```{r}
+model2=glm(h1c, data=data_d, family = binomial)
+
+summary(model2)
+```
+
+```{r}
+model3=glm(h1d, data=data_d, family = binomial)
+
+summary(model3)
+```
+
+```{r}
+library(modelsummary)
+modelsummary(list(model1, model2), stars = TRUE)
+```
+
+```{r}
+library(lmtest)
+library(kableExtra)
+
+lrtest(model1, model2) %>%
+kable(caption = "Tabla LRT para comparar modelos")%>%kableExtra::kable_styling(full_width = FALSE)
+```
+```{r}
+library(ggplot2)
+dotwhisker::dwplot(list(Logit_I=model1,Logit_II=model3),
+                   exp=T) + #exponenciados!
+            scale_y_discrete(labels=c("mortalidad_tasa20_19",
+                                      "riqueza_norm"
+                                      )) +
+            scale_color_discrete(name="Modelos para:\n Gana Keiko") +
+            geom_vline(xintercept = 1,
+                       colour = "grey60",
+                       linetype = 2)
+```
+```{r}
+predicted_class <- ifelse(predict(model1, type = "response") > 0.5, 1, 0)
+matrix_table <- table(Predicted = predicted_class, Actual = data_d$tasaKeiko)
+print(matrix_table)
+```
+
+```{r}
+accuracy <- sum(diag(matrix_table)) / sum(matrix_table)
+print(accuracy)
+```
+
+```{r}
+sensitivity <- matrix_table[2, 2] / sum(matrix_table[, 2])
+print(sensitivity)
+```
+
+```{r}
+specificity <- matrix_table[1, 1] / sum(matrix_table[, 1])
+print(specificity)
+```
+
+```{r}
+# 1. Separate the data by outcome
+losses <- data_d[data_d$tasaKeiko == 0, ]
+wins   <- data_d[data_d$tasaKeiko == 1, ]
+
+# 2. Up-sample the wins to match the number of losses (153 each)
+set.seed(123) # Keeps random sampling consistent
+replicated_wins <- wins[sample(1:nrow(wins), nrow(losses), replace = TRUE), ]
+
+# Combine into your new up-sampled dataset
+balanced_data <- rbind(losses, replicated_wins)
+
+# Quick check to ensure it worked (Should show 153 for both)
+cat("--- New Class Distribution ---\n")
+print(table(balanced_data$tasaKeiko))
+cat("\n")
+
+# 3. Run the logistic regression on the up-sampled data
+logistic_model_upsampled <- glm(tasaKeiko ~ riqueza_norm, data = balanced_data, family = binomial())
+
+# 4. Generate predictions and the confusion matrix
+pred_prob <- predict(logistic_model_upsampled, type = "response")
+pred_class <- ifelse(pred_prob > 0.5, TRUE, FALSE)
+
+matrix_table_balanced <- table(Predicted = pred_class, Actual = balanced_data$tasaKeiko)
+
+cat("--- Confusion Matrix ---\n")
+print(matrix_table_balanced)
+cat("\n")
+
+# 5. Calculate Metrics
+accuracy <- sum(diag(matrix_table_balanced)) / sum(matrix_table_balanced)
+sensitivity <- matrix_table_balanced[2, 2] / sum(matrix_table_balanced[, 2])
+specificity <- matrix_table_balanced[1, 1] / sum(matrix_table_balanced[, 1])
+
+cat(sprintf("Accuracy:    %.2f%%\n", accuracy * 100))
+cat(sprintf("Sensitivity: %.2f%%\n", sensitivity * 100))
+cat(sprintf("Specificity: %.2f%%\n", specificity * 100))
+```
+```{r}
+# Extract the coefficient and convert to Odds Ratio
+coefficient <- coef(logistic_model_upsampled)["riqueza_norm"]
+odds_ratio  <- exp(coefficient)
+
+# Print the results
+cat("Raw Coefficient (Log-Odds):", round(coefficient, 4), "\n")
+cat("Odds Ratio:                 ", round(odds_ratio, 4), "\n")
+```
+```{r}
+summary(logistic_model_upsampled)
+```
+```{r}
+# 1. Load the package
+library(margins)
+
+# 2. Compute the marginal effects for your binary model
+# (Make sure to run it on your original model name: logistic_model1)
+m1_margins <- margins(logistic_model_upsampled)
+
+# 3. View a clean summary table with p-values and confidence intervals
+summary(m1_margins)
+```
+
+```{r}
+# 1. Define the 3 categories based on the vote share ratio/percentage
+data_d$keiko_3level <- ifelse(data_d$tasaKeiko < 0.95, "Full Loss",
+                       ifelse(data_d$tasaKeiko > 1.05, "Full Win", "Almost Tied"))
+
+# 2. CRUCIAL: Convert it into an ORDERED factor so R knows the sequence matters
+data_d$keiko_3level <- factor(data_d$keiko_3level,
+                              levels = c("Full Loss", "Almost Tied", "Full Win"),
+                              ordered = TRUE)
+
+# Verify the new distribution of your groups
+table(data_d$keiko_3level)
+```
+```{r}
+# Load the package (comes pre-installed with R)
+library(MASS)
+
+# Fit the ordinal model
+ordinal_model <- polr(keiko_3level ~ riqueza_norm, data = data_d, Hess = TRUE)
+
+# View the baseline summary
+summary(ordinal_model)
+```
+
